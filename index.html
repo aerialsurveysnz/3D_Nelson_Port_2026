@@ -1,0 +1,275 @@
+<div id="shadow-controls">
+  <div>
+    <label for="timeSlider">Time of day:</label><br>
+    <input
+      id="timeSlider"
+      type="range"
+      min="0"
+      max="23.99"
+      step="0.05"
+      value="12"
+    >
+    <span id="timeLabel">12:00</span>
+  </div>
+
+  <div class="shadow-toggle">
+    <label>
+      <input type="checkbox" id="shadowToggle">
+      Enable shadows
+    </label>
+  </div>
+</div>
+
+<div id="mesh-viewer">
+  <img
+    id="company-logo"
+    src="ASL_Logo_simple_White_Txt.png"
+    alt="Aerial Surveys"
+  >
+</div>
+
+<link
+  href="https://cesium.com/downloads/cesiumjs/releases/1.130/Build/Cesium/Widgets/widgets.css"
+  rel="stylesheet"
+>
+<script src="https://cesium.com/downloads/cesiumjs/releases/1.130/Build/Cesium/Cesium.js"></script>
+
+<style>
+  html,
+  body {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+  }
+
+  #mesh-viewer {
+    position: relative;
+    width: 100%;
+    height: 650px;
+  }
+
+  #company-logo {
+    position: absolute;
+    right: 14px;
+    bottom: 38px;
+    z-index: 1000;
+    width: 150px;
+    max-width: 30%;
+    max-height: 65px;
+    object-fit: contain;
+    pointer-events: none;
+  }
+
+  #shadow-controls {
+    position: absolute;
+    top: 10px;
+    left: 50px;
+    z-index: 1000;
+    width: 285px;
+    padding: 10px;
+    border-radius: 4px;
+    background: rgba(42, 42, 42, 0.9);
+    color: white;
+    font-family: sans-serif;
+  }
+
+  #timeSlider {
+    width: 220px;
+  }
+
+  .shadow-toggle {
+    margin-top: 8px;
+  }
+</style>
+
+<script>
+  Cesium.Ion.defaultAccessToken = "YOUR_TOKEN_HERE";
+
+  const TILESET_URL = "2026NelsonPortPGRM337/tileset.json";
+
+  const SHADOW_YEAR = 2026;
+  const SHADOW_MONTH = 0; // January is 0
+  const SHADOW_DAY = 15;
+
+  // Leave longitude and latitude as null to use the tileset's center.
+  // Enter both values to focus on a specific location.
+  const INITIAL_VIEW = {
+    longitude: null,
+    latitude: null,
+    height: 0,
+    range: null, // metres; null uses a range based on the tileset size
+    heading: 0,
+    pitch: -40
+  };
+
+  let tileset = null;
+
+  const viewer = new Cesium.Viewer("mesh-viewer", {
+    timeline: false,
+    animation: false,
+    geocoder: false,
+    sceneModePicker: false,
+    baseLayerPicker: false,
+    navigationHelpButton: true,
+    terrainProvider: new Cesium.EllipsoidTerrainProvider()
+  });
+
+  viewer.scene.globe.depthTestAgainstTerrain = false;
+  viewer.scene.globe.enableLighting = true;
+  viewer.scene.highDynamicRange = false;
+  viewer.scene.fog.enabled = false;
+  viewer.scene.backgroundColor = Cesium.Color.BLACK;
+
+  viewer.shadows = false;
+  viewer.terrainShadows = Cesium.ShadowMode.DISABLED;
+  viewer.shadowMap.enabled = true;
+  viewer.shadowMap.size = 2048;
+  viewer.shadowMap.softShadows = true;
+
+  viewer.navigationHelpButton.viewModel.showInstructions = true;
+
+  const timeSlider = document.getElementById("timeSlider");
+  const timeLabel = document.getElementById("timeLabel");
+  const shadowToggle = document.getElementById("shadowToggle");
+
+  function applyShadowToggle() {
+    const enabled = shadowToggle.checked;
+
+    viewer.shadows = enabled;
+    viewer.terrainShadows = enabled
+      ? Cesium.ShadowMode.ENABLED
+      : Cesium.ShadowMode.DISABLED;
+
+    if (tileset) {
+      tileset.shadows = enabled
+        ? Cesium.ShadowMode.ENABLED
+        : Cesium.ShadowMode.DISABLED;
+    }
+  }
+
+  function setTimeOfDay(decimalHour) {
+    const totalMinutes = Math.round(decimalHour * 60);
+    const hours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+
+    const date = new Date(
+      SHADOW_YEAR,
+      SHADOW_MONTH,
+      SHADOW_DAY,
+      hours,
+      minutes,
+      0,
+      0
+    );
+
+    viewer.clock.currentTime = Cesium.JulianDate.fromDate(date);
+
+    const isNight = decimalHour < 6 || decimalHour > 20;
+
+    viewer.scene.skyBox.show = !isNight;
+    viewer.scene.sun.show = !isNight;
+    viewer.scene.moon.show = isNight;
+    viewer.scene.backgroundColor = isNight
+      ? Cesium.Color.BLACK
+      : Cesium.Color.SKYBLUE;
+
+    viewer.scene.light = new Cesium.SunLight({
+      intensity: isNight ? 0.05 : 2.0
+    });
+
+    if (tileset) {
+      tileset.style = new Cesium.Cesium3DTileStyle({
+        color: isNight
+          ? "color('white', 0.18)"
+          : "color('white', 1.0)"
+      });
+    }
+
+    applyShadowToggle();
+
+    timeLabel.textContent =
+      `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
+  }
+
+  function zoomToTileset() {
+    if (!tileset) {
+      console.warn("The tileset has not loaded yet.");
+      return;
+    }
+
+    const center = tileset.boundingSphere.center;
+    const centerCartographic =
+      Cesium.Cartographic.fromCartesian(center);
+
+    console.log("Tileset center:", {
+      longitude: Cesium.Math.toDegrees(centerCartographic.longitude),
+      latitude: Cesium.Math.toDegrees(centerCartographic.latitude),
+      height: centerCartographic.height
+    });
+
+    const hasCustomCoordinates =
+      Number.isFinite(INITIAL_VIEW.longitude) &&
+      Number.isFinite(INITIAL_VIEW.latitude);
+
+    const focus = hasCustomCoordinates
+      ? Cesium.Cartesian3.fromDegrees(
+          INITIAL_VIEW.longitude,
+          INITIAL_VIEW.latitude,
+          INITIAL_VIEW.height
+        )
+      : center;
+
+    const targetSphere = hasCustomCoordinates
+      ? new Cesium.BoundingSphere(focus, 100)
+      : tileset.boundingSphere;
+
+    const defaultRange = hasCustomCoordinates
+      ? 1500
+      : tileset.boundingSphere.radius * 2;
+
+    const range = Number.isFinite(INITIAL_VIEW.range)
+      ? INITIAL_VIEW.range
+      : defaultRange;
+
+    viewer.camera.flyToBoundingSphere(targetSphere, {
+      offset: new Cesium.HeadingPitchRange(
+        Cesium.Math.toRadians(INITIAL_VIEW.heading),
+        Cesium.Math.toRadians(INITIAL_VIEW.pitch),
+        range
+      ),
+      duration: 2
+    });
+  }
+
+  async function startViewer() {
+    try {
+      tileset = await Cesium.Cesium3DTileset.fromUrl(TILESET_URL, {
+        maximumScreenSpaceError: 8,
+        skipLevelOfDetail: true
+      });
+
+      viewer.scene.primitives.add(tileset);
+
+      setTimeOfDay(Number(timeSlider.value));
+      applyShadowToggle();
+      zoomToTileset();
+    } catch (error) {
+      console.error("Tileset failed to load:", TILESET_URL, error);
+    }
+  }
+
+  viewer.homeButton.viewModel.command.beforeExecute.addEventListener((event) => {
+    event.cancel = true;
+    zoomToTileset();
+  });
+
+  timeSlider.addEventListener("input", () => {
+    setTimeOfDay(Number(timeSlider.value));
+  });
+
+  shadowToggle.addEventListener("change", applyShadowToggle);
+
+  setTimeOfDay(Number(timeSlider.value));
+  applyShadowToggle();
+  startViewer();
+</script>
